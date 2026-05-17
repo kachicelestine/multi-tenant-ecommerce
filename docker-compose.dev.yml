@@ -1,0 +1,47 @@
+name: multitenant-ecommerce
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Development override — hot-reload with source mounted into the container.
+#
+#  Merges with docker-compose.yml; the app service is replaced with the
+#  lightweight `dev` stage which skips the production build entirely.
+#
+#  Usage:
+#    docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#
+#  Or set an alias in your shell profile:
+#    alias dcd="docker compose -f docker-compose.yml -f docker-compose.dev.yml"
+#    dcd up
+#
+#  Tip: For the fastest iteration cycle, run MongoDB in Docker and the
+#  Next.js dev server natively on your host (see README § Development):
+#    docker compose up mongo -d
+#    bun run dev
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  app:
+    build:
+      # Override production target with the lightweight dev stage
+      target: dev
+      # No build-time public env vars needed — Next.js reads them from the
+      # environment at dev-server startup (no compile-time inlining in dev).
+      args: {}
+    command: bun run dev
+    environment:
+      NODE_ENV: development
+      DATABASE_URI: mongodb://mongo:27017/multitenant_ecommerce
+    volumes:
+      # Mount source for hot-reload
+      - .:/app
+      # Anonymous volume shadows the host node_modules on Windows/macOS
+      # (prevents host OS path incompatibilities with native binaries like sharp)
+      - /app/node_modules
+      # Preserve the .next build cache between container restarts
+      - dev_next_cache:/app/.next
+    ports:
+      - "3000:3000"
+
+volumes:
+  dev_next_cache:
+    driver: local

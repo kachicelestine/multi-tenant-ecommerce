@@ -1,0 +1,102 @@
+name: multitenant-ecommerce
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Production compose file.
+#
+#  External services (Stripe, Vercel Blob) remain external — they have no
+#  local Docker equivalent that provides the same guarantees. Supply their
+#  credentials via environment variables or a .env file.
+#
+#  Usage:
+#    docker compose up --build          # build + start
+#    docker compose up -d               # detached
+#    docker compose logs -f app         # stream app logs
+#    docker compose exec app bun run db:seed  # seed the database
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  # ── MongoDB ────────────────────────────────────────────────────────────────
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - app-network
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "mongosh",
+          "--quiet",
+          "--eval",
+          "db.adminCommand('ping').ok",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    # Expose only to the internal network in production.
+    # Uncomment the line below if you need direct host access (e.g., Compass):
+    # ports:
+    #   - "27017:27017"
+
+  # ── Next.js + Payload CMS ──────────────────────────────────────────────────
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+      # NEXT_PUBLIC_* vars must be known at build time — they are string-inlined
+      # by the Next.js compiler and cannot be changed after image creation.
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+        NEXT_PUBLIC_ROOT_DOMAIN: ${NEXT_PUBLIC_ROOT_DOMAIN:-localhost:3000}
+        NEXT_PUBLIC_ENABLE_SUBDOMAIN_ROUTING: ${NEXT_PUBLIC_ENABLE_SUBDOMAIN_ROUTING:-false}
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      # Database — points to the compose-managed MongoDB service
+      DATABASE_URI: mongodb://mongo:27017/multitenant_ecommerce
+
+      # Payload CMS encryption key — generate with: openssl rand -hex 32
+      PAYLOAD_SECRET: ${PAYLOAD_SECRET:?Set PAYLOAD_SECRET in .env}
+
+      # Public URL config (runtime; also baked at build via build.args above)
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      NEXT_PUBLIC_ROOT_DOMAIN: ${NEXT_PUBLIC_ROOT_DOMAIN:-localhost:3000}
+      NEXT_PUBLIC_ENABLE_SUBDOMAIN_ROUTING: ${NEXT_PUBLIC_ENABLE_SUBDOMAIN_ROUTING:-false}
+
+      # Stripe — required; no local equivalent
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?Set STRIPE_SECRET_KEY in .env}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?Set STRIPE_WEBHOOK_SECRET in .env}
+
+      # Vercel Blob — required for media uploads; no local equivalent
+      # See README § File Storage for self-hosted alternatives.
+      BLOB_READ_WRITE_TOKEN: ${BLOB_READ_WRITE_TOKEN:?Set BLOB_READ_WRITE_TOKEN in .env}
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - app-network
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "bun",
+          "-e",
+          "fetch('http://localhost:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+volumes:
+  mongo_data:
+    driver: local
+
+networks:
+  app-network:
+    driver: bridge
